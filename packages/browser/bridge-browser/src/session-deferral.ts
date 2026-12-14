@@ -10,7 +10,7 @@
  * pruned after {@link PROVISIONAL_TTL_MS}.
  *
  * Provisional sessions also answer `session.models` from the host-wide
- * `session.modelCatalog` (via the Host API adapter, plus a pending switch)
+ * `models.catalog` Remote (via the Host API adapter, plus a pending switch)
  * and remember `session.selectModel` until materialization, so the composer can
  * show a model switcher before the first message.
  *
@@ -197,7 +197,7 @@ async function provisionalModels(
   entry: ProvisionalEntry,
   signal: AbortSignal,
 ): Promise<HostRpcResult> {
-  // Inner API (not the deferral wrapper): session.models → session/modelCatalog.
+  // Inner API (not the deferral wrapper): session.models → models.catalog.
   const catalog = await api.call({
     rpcId: crypto.randomUUID(),
     method: 'session.models',

@@ -46,6 +46,7 @@ const env = { ...process.env, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1' }
 delete env.DSH_EXT_TOKEN
 delete env.DSH_BROWSER_SESSION_WORKSPACE
 let host
+let hostUrl
 let socket
 let hostLog = ''
 let succeeded = false
@@ -108,6 +109,7 @@ async function start(reopen) {
     if (spawnError) throw spawnError
     return hostLog.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
   }, 'host readiness')
+  hostUrl = base
   const response = await fetch(`${base}/ext/bridge-config`, { signal: AbortSignal.timeout(10_000) })
   assert.equal(response.status, 200)
   const config = await response.json()
@@ -157,7 +159,13 @@ async function stop() {
   socket = undefined
   if (!host || host.exitCode !== null || host.signalCode !== null) return
   const exited = once(host, 'exit')
-  host.kill('SIGTERM')
+  if (process.platform === 'win32' && hostUrl !== undefined) {
+    // Windows terminates children on process.kill signals without running
+    // Node signal handlers; ask the test probe to run the graceful path.
+    await fetch(`${hostUrl}/__smoke_shutdown__`, { signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
+  } else {
+    host.kill('SIGTERM')
+  }
   const timeout = setTimeout(() => host.kill('SIGKILL'), 10_000)
   try { await exited } finally { clearTimeout(timeout) }
   host = undefined

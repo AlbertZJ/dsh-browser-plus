@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
 export const name = 'runtime-smoke-probe'
-export const inject = ['sessions', 'sessionPersistence', 'sessionQuery', 'sessionProjectionCache']
+export const inject = ['sessions', 'sessionPersistence', 'sessionQuery', 'sessionProjectionCache', 'webServer']
 
 export async function apply(ctx, config) {
   // DSH 0.1.7 resolves profile packages through process-local module hooks.
@@ -22,6 +22,18 @@ export async function apply(ctx, config) {
     const { default: Provider } = await import(pathToFileURL(resolve.resolve(packageName)).href)
     assert.ok(ctx.get(service) instanceof Provider, `${service} must use the profile's resolved provider`)
   }
+  // Windows cannot deliver SIGTERM to a child handler; the smoke sends its
+  // stop request here so the real in-process graceful-shutdown path runs.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/__smoke_shutdown__',
+    auth: 'anonymous',
+    handler: (_req, res) => {
+      res.writeHead(200, { connection: 'close' })
+      res.end('ok')
+      setImmediate(() => { process.emit('SIGTERM', 'SIGTERM') })
+    },
+  }), 'runtime-smoke-probe: graceful shutdown route')
   if (config.reopen) {
     assert.equal(ctx.sessions.get(config.sessionId), undefined, 'session must be cold after restart')
     // A prepared observation calls the real cache.hydratePrepared, the exact
@@ -36,16 +48,24 @@ export async function apply(ctx, config) {
     }
     return
   }
-  ctx.on('session/created', async (session) => {
+  ctx.on('session/created', (session) => {
     if (session.id !== config.sessionId) return
-    // A durable Session choice must survive catalog refreshes and cold reads,
-    // independently of the deployment default. No model request is needed.
-    session.append('model/selection', { provider: 'smoke-provider', model: 'smoke-model' })
-    // Persist a blank session without an LLM call so restart exercises reads
-    // from disk even though normal empty sessions may be deferred.
-    // AgentLoop owns writes through its SessionHandle; the service flush
-    // barrier drains those handles and materializes even an empty session.
-    await ctx.sessionPersistence.flush()
-    await writeFile(config.marker, JSON.stringify({ sessionId: session.id }))
-  })
+    // 0.3.0 forbids appends while session/created listeners are dispatching;
+    // defer to the microtask after announcement completes.
+    queueMicrotask(() => { void (async () => {
+      try {
+        // A durable Session choice must survive catalog refreshes and cold reads,
+        // independently of the deployment default. No model request is needed.
+        session.append('model/selection', { provider: 'smoke-provider', model: 'smoke-model' })
+        // Persist a blank session without an LLM call so restart exercises reads
+        // from disk even though normal empty sessions may be deferred.
+        // AgentLoop owns writes through its SessionHandle; the service flush
+        // barrier drains those handles and materializes even an empty session.
+        await ctx.sessionPersistence.flush()
+        await writeFile(config.marker, JSON.stringify({ sessionId: session.id }))
+      } catch (error) {
+        await writeFile(config.marker, JSON.stringify({ error: String(error) }))
+      }
+    })() })
+  }, { global: true })
 }

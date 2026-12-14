@@ -7,7 +7,7 @@ import { defineConfig } from 'tsdown'
  * of the published surface, not an internal module.
  */
 export default defineConfig({
-  entry: ['lib/types/index.js', 'lib/types/invariant.js', 'lib/types/protocol.js'],
+  entry: ['lib/types/index.js', 'lib/types/protocol.js'],
   outDir: 'lib',
   format: ['esm'],
   platform: 'node',

@@ -94,7 +94,7 @@ describe('panel session transitions', () => {
     let selected = { provider: 'provider', model: 'saved-model' }
     const host = createRemoteHostApi({
       invoke: async ({ method, args }) => {
-        if (method === 'modelCatalog') return {
+        if (method === 'catalog') return {
           default: { provider: 'provider', model: 'default-model' },
           routableProviders: ['provider'],
           groups: [{ id: 'provider', name: 'Provider', models: [
@@ -114,7 +114,10 @@ describe('panel session transitions', () => {
         open: async () => { throw new Error('unexpected stream') },
         failure: (error) => ({ code: 'internal', message: String(error), details: {} }),
       },
-    }, { createSharedFetchHandler: () => ({ fetch: async () => { throw new Error('unexpected fetch') } }) })
+    }, {
+      browserPeer: { id: 'test-peer', principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal, dispose: async () => {} },
+      createSharedFetchHandler: () => ({ fetch: async () => { throw new Error('unexpected fetch') } }),
+    } as never)
     const original = rpc.getMockImplementation()!
     rpc.mockImplementation(async (method, payload) => {
       if (method !== 'session.models' && method !== 'session.selectModel') return original(method, payload)

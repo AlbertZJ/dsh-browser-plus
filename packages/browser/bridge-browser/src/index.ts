@@ -138,7 +138,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const gateway = ctx.get('typertGateway') as unknown as GatewayCandidate | undefined
   const connection = ctx.get('connection') as unknown as HostConnectionLike | undefined
   if (gateway === undefined || !hasRemoteWireStream(gateway)) {
-    throw new Error('bridge-browser: dsh 0.2.0-rc.1 or a compatible newer runtime is required (Gateway wireStream unavailable)')
+    throw new Error('bridge-browser: dsh 0.3.0-rc.2 or a compatible newer runtime is required (Gateway wireStream unavailable)')
   }
   if (connection === undefined) throw new Error('bridge-browser: dsh connection service is required')
   const tokenRes = await resolveToken(resolved.token)
@@ -169,7 +169,7 @@ function mountBridge(
   // pending browser snapshot at materialization.
   ctx.on('agent/created', ({ agent }) => {
     browserContext.activate(agent)
-  })
+  }, { global: true })
 
   const purgeSession = async (sessionId: string): Promise<void> => {
     const runningSessionIds = new Set<string>()
@@ -227,8 +227,22 @@ function mountBridge(
     purgeSession,
   })
 
+  // 0.3.0 WebServer routes default to authenticated access behind the browser
+  // source fence. The bridge sits outside the /api fence by design and carries
+  // its own bearer-token authentication (loopback WebSockets skip that token),
+  // so its two routes declare anonymous transport and claim only their own
+  // exact paths at the authorize boundary, leaving every other route to the
+  // host's normal Connection source/credential checks.
+  const isBridgeRoute = (pathname: string): boolean =>
+    pathname === BRIDGE_PATH || pathname === BRIDGE_CONFIG_PATH
+  ctx.effect(() => ctx.on('webserver/authorize', (request, policy) => {
+    if (policy !== 'anonymous' || !isBridgeRoute(request.url.pathname)) return undefined
+    return { kind: 'allow' as const }
+  }, { prepend: true }), 'bridge-browser: route authorization')
+
   const route: WebUpgradeRoute = {
     path: BRIDGE_PATH,
+    auth: 'anonymous',
     handler: (req, socket, head) => { server.handleUpgrade(req, socket, head) },
   }
   ctx.effect(() => ctx.webServer.registerUpgrade(route), 'bridge-browser: /ext/bridge upgrade route')
@@ -242,6 +256,7 @@ function mountBridge(
   const configRoute: WebRoute = {
     kind: 'exact',
     path: BRIDGE_CONFIG_PATH,
+    auth: 'anonymous',
     handler: (_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ wsUrl: `ws://127.0.0.1:${ctx.webServer.port}${BRIDGE_PATH}` }))

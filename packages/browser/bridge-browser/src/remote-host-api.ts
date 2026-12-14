@@ -1,5 +1,5 @@
 /**
- * dsh 0.2 Host adapter.
+ * dsh 0.3 Host adapter.
  *
  * Unary calls go directly through TypertGateway. Long-lived Session and
  * forwarded-event streams use the Gateway wire seam, while `$events/result`
@@ -22,20 +22,18 @@ import {
   shouldBridgeOwnQuestion,
 } from './extension-sessions.ts'
 import type { RespondResult } from './protocol.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 
-/** Structural subset of dsh 0.2's Host TypertGateway service. */
+/** Structural subset of dsh 0.3's Host TypertGateway service. */
 export interface TypertGatewayLike {
   readonly wireStream: {
-    /**
-     * dsh 0.2: `(endpoint, payload, uplink, peer, signal)`.
-     * Legacy stubs/tests: `(endpoint, payload, signal)`.
-     */
+    /** dsh 0.3: `(endpoint, payload, uplink, peer, signal)`. */
     open(
       endpoint: string,
       payload: unknown,
-      uplinkOrSignal: AsyncIterable<unknown> | AbortSignal,
-      peer?: unknown,
-      signal?: AbortSignal,
+      uplink: AsyncIterable<unknown>,
+      peer: PeerScope,
+      signal: AbortSignal,
     ): Promise<AsyncIterable<unknown>>
     failure(error: unknown): HostRpcFailure
   }
@@ -43,40 +41,37 @@ export interface TypertGatewayLike {
     readonly namespace: string
     readonly method: string
     readonly args: Readonly<Record<string, unknown>>
+    readonly peer: PeerScope
     readonly signal?: AbortSignal
   }): Promise<unknown>
 }
 
 /**
  * Empty Client→Host uplink for in-process Host wireStream.open calls.
- * dsh 0.2 requires the uplink slot; Gateway-owned endpoints ($events) discard
- * it immediately, and Remote streams still need a valid AsyncIterable.
+ * dsh 0.3 requires an uplink; Gateway-owned endpoints ($events) discard it
+ * immediately, and Remote streams still need a valid AsyncIterable.
  */
 const EMPTY_WIRE_UPLINK: AsyncIterable<unknown> = {
   async *[Symbol.asyncIterator]() { /* no uplink items */ },
 }
 
-/**
- * Open a Host wire stream against either dsh 0.2 or the legacy three-arg form.
- *
- * - arity 3: composition/unit stubs still use `(endpoint, payload, signal)`.
- * - arity 5: real dsh 0.2 TypertGatewayWireStream.
- * - arity 0: Cordis/service wrappers — must use the five-arg call. Treating
- *   these as three-arg maps AbortSignal onto uplink and leaves signal
- *   undefined (hello.ok → stream-failed → WS 1011).
- */
-function openWireStream(gateway: TypertGatewayLike, endpoint: string, payload: unknown, signal: AbortSignal): Promise<AsyncIterable<unknown>> {
-  const open = gateway.wireStream.open
-  if (open.length === 3) {
-    return open(endpoint, payload, signal)
-  }
-  return open(endpoint, payload, EMPTY_WIRE_UPLINK, undefined, signal)
+/** Open a Host wire stream with the in-process owner Peer dsh 0.3 requires. */
+function openWireStream(
+  gateway: TypertGatewayLike,
+  endpoint: string,
+  payload: unknown,
+  peer: PeerScope,
+  signal: AbortSignal,
+): Promise<AsyncIterable<unknown>> {
+  return gateway.wireStream.open(endpoint, payload, EMPTY_WIRE_UPLINK, peer, signal)
 }
 
-/** Structural subset of dsh 0.2's Host Connection service. */
+/** Structural subset of dsh 0.3's Host Connection service. */
 export interface HostConnectionLike {
+  /** Connection-owned owner Peer for trusted in-process calls. */
+  readonly browserPeer: PeerScope
   createSharedFetchHandler(channel: '/api'): {
-    fetch(request: Request): Promise<Response>
+    fetch(request: Request, peer: PeerScope): Promise<Response>
   }
 }
 
@@ -102,7 +97,7 @@ interface PendingQuestion {
   settled: boolean
 }
 
-/** Build the dsh 0.2 Host implementation. */
+/** Build the dsh 0.3 Host implementation. */
 export function createRemoteHostApi(
   gateway: TypertGatewayLike,
   connection: HostConnectionLike,
@@ -112,6 +107,7 @@ export function createRemoteHostApi(
 
 class RemoteHostApi implements BrowserHostApi {
   private readonly fetchHandler: ReturnType<HostConnectionLike['createSharedFetchHandler']>
+  private readonly peer: PeerScope
   private readonly extensionSessions = new ExtensionSessionRegistry()
   /** Last known session/follow tip per Session; drives session/page throughSeq. */
   private readonly historyCursors = new Map<string, number>()
@@ -122,6 +118,7 @@ class RemoteHostApi implements BrowserHostApi {
     connection: HostConnectionLike,
   ) {
     this.fetchHandler = connection.createSharedFetchHandler('/api')
+    this.peer = connection.browserPeer
   }
 
   async call(call: HostRpcCall): Promise<HostRpcResult> {
@@ -144,6 +141,7 @@ class RemoteHostApi implements BrowserHostApi {
         namespace: target.namespace,
         method: target.method,
         args: target.args,
+        peer: this.peer,
         signal: call.signal,
       })
       // Only claim ownership after a successful create/prompt. A failed prompt
@@ -163,6 +161,7 @@ class RemoteHostApi implements BrowserHostApi {
   async *events(signal: AbortSignal): AsyncIterable<HostEventFrame> {
     const generation = new EventGeneration(
       this.gateway,
+      this.peer,
       this.sendRemoteEventResult.bind(this),
       this.extensionSessions,
       this.noteHistoryCursor.bind(this),
@@ -211,13 +210,14 @@ class RemoteHostApi implements BrowserHostApi {
               ...(maxMessages === undefined ? {} : { maxMessages }),
             },
           },
+          peer: this.peer,
           signal: call.signal,
         })
         return { ok: true, value: historyPageValue(page) }
       }
 
       const snapshot = this.activeEvents === undefined
-        ? await oneShotSessionSnapshot(this.gateway, sessionId, call.signal, maxMessages)
+        ? await oneShotSessionSnapshot(this.gateway, sessionId, this.peer, call.signal, maxMessages)
         : await this.activeEvents.openSessionHistory(sessionId, call.signal, maxMessages)
       this.noteHistoryCursor(sessionId, snapshot.cursor)
       return { ok: true, value: historyValue(snapshot) }
@@ -232,11 +232,11 @@ class RemoteHostApi implements BrowserHostApi {
     const sessionId = sessionIdOf(call.payload)
     try {
       const catalog = await this.gateway.invoke({
-        namespace: 'session', method: 'modelCatalog', args: {}, signal: call.signal,
+        namespace: 'models', method: 'catalog', args: {}, peer: this.peer, signal: call.signal,
       })
       // Provisional Sessions request only the catalog and overlay their pending choice.
       const projections = sessionId === undefined ? undefined : await this.gateway.invoke({
-        namespace: 'session', method: 'projections', args: { request: { sessionId } }, signal: call.signal,
+        namespace: 'session', method: 'projections', args: { request: { sessionId } }, peer: this.peer, signal: call.signal,
       })
       const values = isRecord(projections) ? projections.values : undefined
       const modelSelection = isRecord(values) ? values.modelSelection : undefined
@@ -255,7 +255,7 @@ class RemoteHostApi implements BrowserHostApi {
     const cached = this.historyCursors.get(sessionId)
     if (cached !== undefined) return cached
     const snapshot = this.activeEvents === undefined
-      ? await oneShotSessionSnapshot(this.gateway, sessionId, signal)
+      ? await oneShotSessionSnapshot(this.gateway, sessionId, this.peer, signal)
       : await this.activeEvents.openSessionHistory(sessionId, signal)
     this.noteHistoryCursor(sessionId, snapshot.cursor)
     const throughSeq = this.historyCursors.get(sessionId)
@@ -277,7 +277,7 @@ class RemoteHostApi implements BrowserHostApi {
     try {
       const controller = new AbortController()
       const signal = AbortSignal.any([call.signal, controller.signal])
-      const source = await openWireStream(this.gateway, 'workspace/follow', { args: {} }, signal)
+      const source = await openWireStream(this.gateway, 'workspace/follow', { args: {} }, this.peer, signal)
       const iterator = source[Symbol.asyncIterator]()
       try {
         const first = await iterator.next()
@@ -320,7 +320,7 @@ class RemoteHostApi implements BrowserHostApi {
       }),
       signal,
     })
-    const response = await this.fetchHandler.fetch(request)
+    const response = await this.fetchHandler.fetch(request, this.peer)
     if (!response.ok) {
       throw new Error(`$events/result transport failed with HTTP ${String(response.status)}: ${await response.text()}`)
     }
@@ -376,6 +376,7 @@ class EventGeneration {
 
   constructor(
     private readonly gateway: TypertGatewayLike,
+    private readonly peer: PeerScope,
     private readonly sendResult: SendRemoteEventResult,
     private readonly extensionSessions: ExtensionSessionRegistry,
     private readonly onHistoryCursor: (sessionId: string, cursor: number) => void,
@@ -453,6 +454,7 @@ class EventGeneration {
             },
           },
         },
+        this.peer,
         signal,
       )
       const iterator = source[Symbol.asyncIterator]()
@@ -549,7 +551,7 @@ class EventGeneration {
 
   private async pumpRemoteEvents(): Promise<void> {
     try {
-      const source = await openWireStream(this.gateway, '$events', { args: {} }, this.signal)
+      const source = await openWireStream(this.gateway, '$events', { args: {} }, this.peer, this.signal)
       let ready = false
       for await (const value of source) {
         if (!ready) {
@@ -737,6 +739,7 @@ function invokeTarget(call: HostRpcCall): InvokeTarget | { readonly error: HostR
 async function oneShotSessionSnapshot(
   gateway: TypertGatewayLike,
   sessionId: string,
+  peer: PeerScope,
   outerSignal: AbortSignal,
   maxMessages?: number,
 ): Promise<SessionSnapshot> {
@@ -753,6 +756,7 @@ async function oneShotSessionSnapshot(
         },
       },
     },
+    peer,
     signal,
   )
   const iterator = source[Symbol.asyncIterator]()

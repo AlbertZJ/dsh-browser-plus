@@ -1,12 +1,11 @@
 > [!NOTE]
-> **dsh-browser-plus** — Fork of [omdsh-dev/dsh-browser](https://github.com/omdsh-dev/dsh-browser) (by Yuxiang Lin), adapted for **dsh 0.2.1** (tested on `0.2.1-rc.2`; upstream pins `0.2.0-rc.2` and does not support 0.2.1).
+> **dsh-browser-plus** — Fork of [omdsh-dev/dsh-browser](https://github.com/omdsh-dev/dsh-browser) (by Yuxiang Lin), adapted for **dsh 0.3.0** (tested on `0.3.0-rc.2`; upstream pins `0.2.0-rc.2`).
 >
 > Changes in this fork:
-> - All `@deepseek-ai/*` deps: exact `0.2.0-rc.2` pins → `0.2.1-rc.2` where published (two packages have no 0.2.1 line and stay on `0.2.0-rc.2`); bridge `peerDependencies` widened to `0.2.0-rc.2 || >=0.2.1-rc.1 <0.3.0-0`
-> - `dsh-session-persistence-jsonl` 0.2.1 removed its default export → tests now accept `{ default, apply }` both
-> - `extract.ts`: `textContent` null-narrowing fixes required by strict TS
-> - Two tests that assume POSIX (symlinks, `0o600` mode) skipped/relaxed on Windows
-> - Verified: typecheck ✅, 543 tests ✅ (1 Windows-inapplicable skipped), build ✅ on dsh `0.2.1-rc.2`
+> - All `@deepseek-ai/*` deps updated to `0.3.0-rc.2`; bridge `peerDependencies` updated to `^0.3.0-rc.2`; `dsh-subagent-in-process-driver` and `dsh-invariants` removed (retired upstream)
+> - `session.models` reads the `models.catalog` Remote (replaces the removed `session.modelCatalog`); client bootstrap follows the 0.3.0 ModuleLoader client packages
+> - Removed the retired package invariant companion
+> - Verified: typecheck ✅, unit tests ✅, build ✅ on dsh `0.3.0-rc.2`
 
 # dsh Browser Control [![dshfind](https://dshfind.com/api/badge/Lum1104/dsh-browser?lang=zh)](https://dshfind.com/zh/plugins/Lum1104/dsh-browser?ref=badge)
 
@@ -18,10 +17,10 @@ Connect [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) to t
 
 `dsh` is DeepSeek AI's open-source, plugin-based agent harness. This repository provides a companion browser bridge plugin and Chrome/Firefox MV3 extension as one standalone pnpm workspace.
 
-Browser operation remains text-only: pages become structured text with a numbered inventory of interactive elements, and the model addresses those elements by number. dsh 0.2.0 multimodal chat is separate from that page channel—the side panel accepts PNG, JPEG, WebP, and GIF attachments when the host advertises image support, while browser tools still never capture screenshots.
+Browser operation remains text-only: pages become structured text with a numbered inventory of interactive elements, and the model addresses those elements by number. dsh 0.3.0 multimodal chat is separate from that page channel—the side panel accepts PNG, JPEG, WebP, and GIF attachments when the host advertises image support, while browser tools still never capture screenshots.
 
 > [!IMPORTANT]
-> The workspace pins dsh 0.2.0-rc.2, the minimum supported runtime. Older DSH releases are not supported.
+> The workspace pins dsh 0.3.0-rc.2 as the supported runtime (`peerDependencies` range `^0.3.0-rc.2`). Older DSH releases are not supported.
 
 ## Quick install
 
@@ -147,7 +146,7 @@ cd ~/.dsh/dsh-browser && pnpm start
 From a source checkout, run `pnpm start` in the repository root. The exact supported public runtime is:
 
 ```sh
-npx @deepseek-ai/dsh@0.2.0-rc.2 web
+npx @deepseek-ai/dsh@0.3.0-rc.2 web
 ```
 
 Local Chrome use requires no configuration; Firefox requires the local bridge token described above. Open a page, click the DeepSeek whale icon, and wait for **Connected**. Existing HTTP(S) tabs are instrumented on the first action. On browser-protected pages and extension stores, the model can read tab metadata and use browser-level HTTP(S) navigation, back, forward, and reload, but it cannot inspect or operate the protected page DOM.

@@ -15,10 +15,12 @@ function abortWait(signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
 }
 
+const TEST_PEER = { id: 'test-peer', principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal, dispose: async () => {} }
+
 function harness(options: {
   invoke?: TypertGatewayLike['invoke']
   open?: TypertGatewayLike['wireStream']['open']
-  fetch?: (request: Request) => Promise<Response>
+  fetch?: (request: Request, peer?: unknown) => Promise<Response>
 } = {}) {
   const invoke = vi.fn(options.invoke ?? (async () => ({ accepted: true })))
   const open = vi.fn(options.open ?? (async (_endpoint, _payload, _uplink, _peer, signal) => ({
@@ -45,12 +47,13 @@ function harness(options: {
     },
   }
   const connection: HostConnectionLike = {
+    browserPeer: TEST_PEER as never,
     createSharedFetchHandler: () => ({ fetch }),
   }
-  return { api: createRemoteHostApi(gateway, connection), invoke, open, fetch, requestBodies }
+  return { api: createRemoteHostApi(gateway, connection), invoke, open, fetch, requestBodies, peer: TEST_PEER }
 }
 
-describe('dsh 0.2 Remote Host adapter', () => {
+describe('dsh 0.3 Remote Host adapter', () => {
   it.each([
     { next: { provider: 'session-provider', model: 'saved-model', reasoningEffort: 'high' }, routable: true },
     { next: { provider: 'removed-provider', model: 'saved-model' }, routable: false },
@@ -59,7 +62,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
     const deploymentDefault = { provider: 'default-provider', model: 'default-model' }
     const { api, invoke } = harness({
       invoke: async ({ method }) => {
-        if (method === 'modelCatalog') return {
+        if (method === 'catalog') return {
           default: deploymentDefault, routableProviders: ['default-provider', 'session-provider'], groups: [], failures: [],
         }
         if (method === 'projections') return { asOfSeq: 7, values: { modelSelection: { next } } }
@@ -76,7 +79,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
 
   it('returns projection failures instead of presenting the deployment default as current', async () => {
     const { api } = harness({ invoke: async ({ method }) => {
-      if (method === 'modelCatalog') return { default: { provider: 'p', model: 'default' } }
+      if (method === 'catalog') return { default: { provider: 'p', model: 'default' } }
       throw new Error('projection unavailable')
     } })
     await expect(api.call(call('session.models', { sessionId: 'session-1' }))).resolves.toMatchObject({
@@ -87,7 +90,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
   it('passes the signal in the fifth argument for DSH Desktop 2.x streams', async () => {
     const open = vi.fn(async (_endpoint: string, _payload: unknown, uplink: AsyncIterable<unknown>, peer: unknown, signal: AbortSignal) => {
       expect(typeof uplink[Symbol.asyncIterator]).toBe('function')
-      expect(peer).toBeUndefined()
+      expect(peer).toMatchObject({ id: 'test-peer' })
       expect(signal).toBeInstanceOf(AbortSignal)
       return { async *[Symbol.asyncIterator]() { yield { type: 'ready', clientId: 'test', host: {} }; await abortWait(signal) } }
     })
@@ -161,7 +164,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
       invoke: async ({ namespace, method }) => {
         if (`${namespace}/${method}` === 'credentials/describe') return { TOKEN: { configured: true } }
         if (`${namespace}/${method}` === 'llm/discoverModels') return [{ id: 'deepseek-chat' }]
-        if (`${namespace}/${method}` === 'session/modelCatalog') {
+        if (`${namespace}/${method}` === 'models/catalog') {
           return {
             default: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
             routableProviders: ['deepseek-official'],
@@ -209,8 +212,8 @@ describe('dsh 0.2 Remote Host adapter', () => {
       args: { request: { requestId: 'prompt-id', sessionId: 'session-1', mode: 'queue', content: [] } },
     }))
     expect(invoke).toHaveBeenNthCalledWith(3, expect.objectContaining({
-      namespace: 'session',
-      method: 'modelCatalog',
+      namespace: 'models',
+      method: 'catalog',
       args: {},
     }))
     expect(invoke).toHaveBeenNthCalledWith(4, expect.objectContaining({
@@ -269,7 +272,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
     const abort = new AbortController()
     const events = api.events(abort.signal)[Symbol.asyncIterator]()
     const live = events.next()
-    await vi.waitFor(() => { expect(open).toHaveBeenCalledWith('$events', { args: {} }, expect.anything(), undefined, expect.any(AbortSignal)) })
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledWith('$events', { args: {} }, expect.anything(), expect.objectContaining({ id: 'test-peer' }), expect.any(AbortSignal)) })
 
     await expect(api.call(call('session.history', {
       sessionId: 'session-1',
@@ -321,7 +324,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
           assistantStream: true,
         },
       },
-    }, expect.anything(), undefined, expect.any(AbortSignal))
+    }, expect.anything(), expect.objectContaining({ id: 'test-peer' }), expect.any(AbortSignal))
     abort.abort()
     await events.return?.()
   })
@@ -353,7 +356,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
           assistantStream: true,
         },
       },
-    }, expect.anything(), undefined, expect.any(AbortSignal))
+    }, expect.anything(), expect.objectContaining({ id: 'test-peer' }), expect.any(AbortSignal))
   })
 
   it('rejects invalid history pagination before calling the Host', async () => {
@@ -419,7 +422,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
     })
     expect(open).toHaveBeenCalledWith('session/follow', {
       args: { request: { address: { kind: 'session', sessionId: 'session-1' }, assistantStream: true } },
-    }, expect.anything(), undefined, expect.any(AbortSignal))
+    }, expect.anything(), expect.objectContaining({ id: 'test-peer' }), expect.any(AbortSignal))
     expect(invoke).toHaveBeenCalledOnce()
     const pageArgs = invoke.mock.calls[0]?.[0]?.args as { request: { throughSeq: number } }
     expect(pageArgs.request.throughSeq).toBe(42)
@@ -577,7 +580,7 @@ describe('dsh 0.2 Remote Host adapter', () => {
       ok: true,
       value: { items: [{ workspaceId: 'w1' }], archivedSessionIds: ['s1'] },
     })
-    expect(open).toHaveBeenCalledWith('workspace/follow', { args: {} }, expect.anything(), undefined, expect.any(AbortSignal))
+    expect(open).toHaveBeenCalledWith('workspace/follow', { args: {} }, expect.anything(), expect.objectContaining({ id: 'test-peer' }), expect.any(AbortSignal))
   })
 
   it('bridges user questions through $events/result and unwraps the extension answer', async () => {
