@@ -262,7 +262,7 @@ describe('real Loader composition', () => {
     // This snapshot arrives before async creation publishes the Agent. The
     // bridge's real agent/created listener must flush it into the new inbox.
     await followPage('before-create', 'Page: provisional tab')
-    const agent = await ctx.agentLoop.create(sessionId, { provider: 'test', model: 'test' })
+    const { agent } = await ctx.agents.create({ sessionId, agentOptions: { provider: 'test', model: 'test' } })
     expect(ctx.agents.get(sessionId)).toBe(agent)
     expect(agent.inbox.nextStep).toHaveLength(1)
     expect(agent.inbox.nextStep[0]?.content).toContainEqual({ type: 'text', text: expect.stringContaining('provisional tab') })

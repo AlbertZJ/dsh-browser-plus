@@ -3,13 +3,13 @@
 [English](README.md) | **中文**
 
 > [!NOTE]
-> **dsh-browser-plus** — 派生自 [omdsh-dev/dsh-browser](https://github.com/omdsh-dev/dsh-browser)（Yuxiang Lin），适配 **dsh 0.4.0**（在 `0.4.0-alpha.1` 上验证；上游固定 `0.2.0-rc.2`）。
+> **dsh-browser-plus** — 派生自 [omdsh-dev/dsh-browser](https://github.com/omdsh-dev/dsh-browser)（Yuxiang Lin），适配 **dsh 0.4.1**（在 `0.4.1-alpha.1` 上验证；上游固定 `0.2.0-rc.2`）。
 >
 > 本派生版改动：
-> - 所有 `@deepseek-ai/*` 依赖更新到 `0.4.0-alpha.1`；桥插件 `peerDependencies` 更新为 `^0.4.0-alpha.1`；移除上游已废弃的 `dsh-subagent-in-process-driver` 与 `dsh-invariants`
+> - 所有 `@deepseek-ai/*` 依赖更新到 `0.4.1-alpha.1`；桥插件 `peerDependencies` 更新为 `^0.4.1-alpha.1`；移除上游已废弃的 `dsh-subagent-in-process-driver` 与 `dsh-invariants`
 > - `session.models` 改读 `models.catalog` Remote（替换已移除的 `session.modelCatalog`）；客户端引导适配 0.3.0 客户端包
 > - 移除已废弃的包 invariant 伴随插件
-> - 验证：typecheck ✅、单元测试 ✅、构建 ✅（dsh `0.4.0-alpha.1`）
+> - 验证：typecheck ✅、单元测试 ✅、构建 ✅（dsh `0.4.1-alpha.1`）
 
 <img width="1701" height="897" alt="dsh 浏览器操作" src="https://github.com/user-attachments/assets/3b1f3a25-f962-4e02-a9ef-d23e0d01fc8e" />
 
@@ -17,10 +17,10 @@
 
 `dsh` 是由 DeepSeek AI 开发的开源、插件化 agent harness（智能体框架）。本仓库将配套的浏览器桥插件与 Chrome/Firefox MV3 扩展组成一个独立的 pnpm workspace。
 
-浏览器操作仍采用纯文本设计：页面会转换为结构化文本和带编号的交互元素清单，模型通过编号定位元素。dsh 0.4.0 的多模态对话走独立通道——宿主声明图片能力时，侧栏可发送 PNG、JPEG、WebP 和 GIF；浏览器工具本身仍不会截取页面截图。
+浏览器操作仍采用纯文本设计：页面会转换为结构化文本和带编号的交互元素清单，模型通过编号定位元素。dsh 0.4.1 的多模态对话走独立通道——宿主声明图片能力时，侧栏可发送 PNG、JPEG、WebP 和 GIF；浏览器工具本身仍不会截取页面截图。
 
 > [!IMPORTANT]
-> 当前工作区固定使用 dsh 0.4.0-alpha.1（`peerDependencies` 范围 `^0.4.0-alpha.1`）；不再支持旧版 DSH。
+> 当前工作区固定使用 dsh 0.4.1-alpha.1（`peerDependencies` 范围 `^0.4.1-alpha.1`）；不再支持旧版 DSH。
 
 ## 快速安装
 
@@ -146,7 +146,7 @@ cd ~/.dsh/dsh-browser && pnpm start
 使用源码 checkout 时，请在仓库根目录运行 `pnpm start`。受支持的精确公开版本为：
 
 ```sh
-npx @deepseek-ai/dsh@0.4.0-alpha.1 web
+npx @deepseek-ai/dsh@0.4.1-alpha.1 web
 ```
 
 Chrome 本机使用无需配置；Firefox 需要填写上述本地桥 token。打开页面，点击 DeepSeek 鲸鱼图标，等待侧边栏显示**已连接**。已有 HTTP(S) 标签页会在第一次操作时自动加载。在浏览器受保护页面和扩展商店中，模型可以读取标签页元数据，并通过浏览器级能力导航到 HTTP(S)、后退、前进和刷新，但不能读取或操作受保护页面的 DOM。
